@@ -113,8 +113,9 @@
     var url=URL.createObjectURL(new Blob([buf],{type:'text/javascript'}));
     return addScript(url);
   }).then(function(){
-    var G=['https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js','https://unpkg.com/three@0.147.0/examples/js/loaders/GLTFLoader.js'];
-    return addScript(G[0]).catch(function(){ return addScript(G[1]); });
+    return fetch('gltf.b64').then(function(r){return r.text();}).then(b64ToBuf).then(gunzip).then(function(buf){
+      return addScript(URL.createObjectURL(new Blob([buf],{type:'text/javascript'})));
+    });
   })
     .then(function(){ return addScript('app.js'); })
     .catch(function(e){ console.log('boot error',e); var l=document.getElementById('loader'); if(l) l.textContent='\u062d\u0635\u0644 \u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u062a\u062d\u0645\u064a\u0644'; });
