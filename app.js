@@ -290,7 +290,7 @@ function updateWrapUVs(){
     for(var i=0,n=pos.length/3;i<n;i++){
       var x=pos[i*3],y=pos[i*3+1],z=pos[i*3+2],u,v;
       var c=cls?cls[i]:1;
-      if(c===1){ u=(x-dx)/Wm+0.5; v=(z)/(Hm*2.15)+0.5; }
+      if(c===1){ u=(x-dx)/Wm+0.5; u=u-Math.floor(u); v=(z)/(Hm*2.15)+0.5; }
       else if(c===2){ u=(x-dx)/Wm+0.5; v=(y-cy)/Hm+0.5; }
       else { u=z/Wm+0.5; v=(y-cy)/Hm+0.5; }
       if(P){ u=P.pu+u*P.su; v=P.pv+v*P.sv; }
