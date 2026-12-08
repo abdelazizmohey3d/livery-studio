@@ -9,7 +9,8 @@ function lerp(a,b,t){return a+(b-a)*t;}
 /* --------------------------------------------------------- renderer/scene */
 var canvas=document.getElementById('c');
 var renderer=new T.WebGLRenderer({canvas:canvas,antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+var IS_TOUCH=('ontouchstart' in window)||(navigator.maxTouchPoints>0);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,IS_TOUCH?1.6:2));
 renderer.outputEncoding=T.sRGBEncoding;
 renderer.toneMapping=T.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.0;
@@ -52,7 +53,7 @@ scene.environment=pmrem.fromEquirectangular(envTex).texture;
 scene.add(new T.HemisphereLight(0xa8bcd4,0x0b0d10,0.45));
 var key=new T.DirectionalLight(0xffffff,3.0);
 key.position.set(5,9,6); key.castShadow=true;
-key.shadow.mapSize.set(2048,2048);
+var SM=IS_TOUCH?1024:2048; key.shadow.mapSize.set(SM,SM);
 key.shadow.camera.left=-7; key.shadow.camera.right=7;
 key.shadow.camera.top=7; key.shadow.camera.bottom=-7;
 key.shadow.camera.near=0.5; key.shadow.camera.far=34;
@@ -477,6 +478,22 @@ var lastT=performance.now(), started=false;
 window.addEventListener('resize',fitCamera);
 window.addEventListener('orientationchange',function(){setTimeout(fitCamera,180);});
 
+var _fN=0,_fT=0,_qDone=0;
+function adaptQuality(dt){
+  _fN++; _fT+=dt;
+  if(_fN<90) return;
+  var fps=_fN/_fT;
+  if(fps<34 && _qDone<2){
+    _qDone++;
+    if(_qDone===1){
+      renderer.setPixelRatio(1.0); fitCamera();
+    } else {
+      key.castShadow=false; renderer.shadowMap.enabled=false;
+      scene.traverse(function(o){ if(o.isMesh) o.castShadow=false; });
+    }
+  }
+  _fN=0; _fT=0;
+}
 function frame(now){
   var dt=Math.min((now-lastT)/1000,0.05); lastT=now;
   if(!dragging){
@@ -492,6 +509,7 @@ function frame(now){
   );
   camera.lookAt(target);
   renderer.render(scene,camera);
+  adaptQuality(dt);
   if(!started&&carReady){started=true;document.getElementById('loader').classList.add('gone');}
   requestAnimationFrame(frame);
 }
