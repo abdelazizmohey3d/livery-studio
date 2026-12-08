@@ -78,7 +78,7 @@ blob.rotation.x=-Math.PI/2; blob.position.y=0.004; scene.add(blob);
 
 /* ------------------------------------------------------------------- car */
 var carGroup=new T.Group(); scene.add(carGroup);
-var paintMats=[], carReady=false, carDims={x0:-2.5,x1:2.5,y1:1.5};
+var paintMats=[], paintMeshes=[], carReady=false, carDims={x0:-2.5,x1:2.5,y1:1.5};
 
 
 
@@ -87,7 +87,9 @@ function setupMaterials(root){
     if(!o.isMesh) return;
     o.castShadow=true; o.receiveShadow=true;
     var mats=Array.isArray(o.material)?o.material:[o.material];
+    var isPaint=false;
     mats.forEach(function(m){
+      if(m&&/^paint/.test((m.name||'').toLowerCase())) isPaint=true;
       if(!m) return;
       var nm=(m.name||'').toLowerCase();
       m.envMapIntensity=1.15;
@@ -108,6 +110,7 @@ function setupMaterials(root){
         m.metalness=1.0; m.roughness=0.16;
       }
     });
+    if(isPaint) paintMeshes.push(o);
   });
 }
 
@@ -218,10 +221,93 @@ function buildDecal(geo,sign){
   p.needsUpdate=true; nrm.needsUpdate=true;
   geo.computeBoundingSphere();
 }
+/* ------------------------------------------------ full-body wrap (livery) */
+var wrapMat=new T.MeshStandardMaterial({transparent:true,roughness:0.30,metalness:0.05,
+  envMapIntensity:1.0,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-8,
+  polygonOffsetUnits:-8,depthWrite:false});
+var wrapSide=new T.Mesh(new T.BufferGeometry(),wrapMat);
+var wrapTop=new T.Mesh(new T.BufferGeometry(),wrapMat);
+wrapSide.renderOrder=3; wrapTop.renderOrder=3;
+wrapSide.visible=false; wrapTop.visible=false;
+wrapSide.frustumCulled=false; wrapTop.frustumCulled=false;
+carGroup.add(wrapSide); carGroup.add(wrapTop);
+var wrapCache=null;
+var WRAP_OFF=0.006;
+
+function buildWrapCache(){
+  if(!paintMeshes.length) return;
+  var SP=[],SN=[],SC=[],TP=[],TN=[];
+  var a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+  var e1=new T.Vector3(),e2=new T.Vector3(),fn=new T.Vector3(),vn=new T.Vector3();
+  var nm=new T.Matrix3();
+  paintMeshes.forEach(function(mesh){
+    var g=mesh.geometry; if(!g||!g.attributes.position) return;
+    var geo=g.index?g.toNonIndexed():g;
+    var p=geo.attributes.position, na=geo.attributes.normal;
+    if(!na) return;
+    mesh.updateMatrixWorld(true);
+    nm.getNormalMatrix(mesh.matrixWorld);
+    for(var i=0;i<p.count;i+=3){
+      a.fromBufferAttribute(p,i).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(p,i+1).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(p,i+2).applyMatrix4(mesh.matrixWorld);
+      e1.subVectors(b,a); e2.subVectors(c,a); fn.crossVectors(e1,e2);
+      if(fn.lengthSq()<1e-12) continue;
+      fn.normalize();
+      var top=Math.abs(fn.y)>0.62;
+      var cls=top?1:(Math.abs(fn.z)>0.62?2:3);
+      var vs=[a,b,c];
+      for(var k=0;k<3;k++){
+        vn.fromBufferAttribute(na,i+k).applyMatrix3(nm);
+        if(vn.lengthSq()<1e-12) vn.copy(fn);
+        vn.normalize();
+        var px=vs[k].x+vn.x*WRAP_OFF, py=vs[k].y+vn.y*WRAP_OFF, pz=vs[k].z+vn.z*WRAP_OFF;
+        if(top){ TP.push(px,py,pz); TN.push(vn.x,vn.y,vn.z); }
+        else { SP.push(px,py,pz); SN.push(vn.x,vn.y,vn.z); SC.push(cls); }
+      }
+    }
+  });
+  function mk(pos,nrm,cls){
+    var geo=new T.BufferGeometry();
+    geo.setAttribute('position',new T.BufferAttribute(new Float32Array(pos),3));
+    geo.setAttribute('normal',new T.BufferAttribute(new Float32Array(nrm),3));
+    geo.setAttribute('uv',new T.BufferAttribute(new Float32Array(pos.length/3*2),2));
+    return geo;
+  }
+  wrapSide.geometry=mk(SP,SN,SC);
+  wrapTop.geometry=mk(TP,TN,null);
+  wrapCache={side:{pos:SP,cls:SC},top:{pos:TP}};
+}
+
+function updateWrapUVs(){
+  if(!wrapCache) return;
+  var Wm=decalState.w*decalState.scale, Hm=decalState.h*decalState.scale;
+  var dx=decalState.dx, cy=decalState.cy+decalState.dy;
+  var P=wrapMat.userData.uv||null;
+  function fill(mesh,pos,cls){
+    var uv=mesh.geometry.attributes.uv, arr=uv.array;
+    for(var i=0,n=pos.length/3;i<n;i++){
+      var x=pos[i*3],y=pos[i*3+1],z=pos[i*3+2],u,v;
+      var c=cls?cls[i]:1;
+      if(c===1){ u=(x-dx)/Wm+0.5; v=(z)/(Hm*2.15)+0.5; }
+      else if(c===2){ u=(x-dx)/Wm+0.5; v=(y-cy)/Hm+0.5; }
+      else { u=z/Wm+0.5; v=(y-cy)/Hm+0.5; }
+      if(P){ u=P.pu+u*P.su; v=P.pv+v*P.sv; }
+      arr[i*2]=u; arr[i*2+1]=v;
+    }
+    uv.needsUpdate=true;
+  }
+  fill(wrapSide,wrapCache.side.pos,wrapCache.side.cls);
+  fill(wrapTop,wrapCache.top.pos,null);
+}
+
 function refreshDecal(){
-  if(!decalMat.map||!HF.L){decalL.visible=false;decalR.visible=false;return;}
-  buildDecal(decalGeoL,1); decalL.visible=true;
-  buildDecal(decalGeoR,-1); decalR.visible=decalState.both;
+  decalL.visible=false; decalR.visible=false;
+  if(!wrapMat.map){wrapSide.visible=false;wrapTop.visible=false;return;}
+  if(!wrapCache) buildWrapCache();
+  updateWrapUVs();
+  wrapSide.visible=true;
+  wrapTop.visible=decalState.both;
 }
 
 /* ------------------------------------------------------------ default art */
@@ -248,11 +334,29 @@ function defaultDesign(){
   return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
 }
 var texLoader=new T.TextureLoader();
+function padTexture(src){
+  var iw=src.width||src.videoWidth||1, ih=src.height||src.videoHeight||1;
+  var pad=Math.max(2,Math.round(Math.max(iw,ih)*0.03));
+  var c=document.createElement('canvas');
+  c.width=iw+pad*2; c.height=ih+pad*2;
+  var g=c.getContext('2d');
+  g.clearRect(0,0,c.width,c.height);
+  g.drawImage(src,pad,pad,iw,ih);
+  var t=new T.CanvasTexture(c);
+  t.encoding=T.sRGBEncoding;
+  t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  t.needsUpdate=true;
+  t.userData={pu:pad/c.width,su:iw/c.width,pv:pad/c.height,sv:ih/c.height};
+  return t;
+}
 function applyTexture(url,aspect){
   texLoader.load(url,function(tex){
     tex.encoding=T.sRGBEncoding;
     tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
-    decalMat.map=tex; decalMat.needsUpdate=true;
+    var padded=padTexture(tex.image||tex);
+    decalMat.map=padded; decalMat.needsUpdate=true;
+    wrapMat.map=padded; wrapMat.needsUpdate=true;
+    wrapMat.userData.uv=padded.userData;
     if(aspect&&aspect>0){
       decalState.w=2.05;
       decalState.h=clamp(decalState.w/aspect,0.2,1.2);
@@ -359,7 +463,8 @@ document.getElementById('resetBtn').addEventListener('click',function(){
 });
 document.getElementById('clearBtn').addEventListener('click',function(){
   decalMat.map=null; decalMat.needsUpdate=true;
-  decalL.visible=false; decalR.visible=false;
+  wrapMat.map=null; wrapMat.needsUpdate=true;
+  decalL.visible=false; decalR.visible=false; wrapSide.visible=false; wrapTop.visible=false;
   document.getElementById('decalCtl').classList.remove('show');
 });
 document.getElementById('sScale').addEventListener('input',function(e){decalState.scale=parseFloat(e.target.value);refreshDecal();});
@@ -434,7 +539,7 @@ loader.parse(buf,'',function(gltf){
   setPaint(COLORS[ci].c);
   var els=swWrap.querySelectorAll('.sw');
   for(var k=0;k<els.length;k++) els[k].classList.toggle('on',k===ci);
-  buildHeightField(model);
+  buildWrapCache();
   carReady=true;
   if(window.__scale){decalState.scale=window.__scale;
     document.getElementById('sScale').value=String(window.__scale);}
